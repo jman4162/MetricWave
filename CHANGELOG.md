@@ -1,0 +1,13 @@
+# Changelog
+
+## 0.1.0 (unreleased)
+
+First version.
+
+- Maps: `Affine`, `Compose`, `RadialShell`, `Conformal2D`, `WaveguideBump`, `CallableMap`, and
+  `inspect` for folds, wrong inverses and wrong Jacobians.
+- Media: `transform_medium`, reduction to scalars with named reasons for a refusal, and profiles that
+  cut, clamp, average and round a device.
+- Fields: plane wave and TE10 references, transport through a map, and a Maxwell residual.
+- References without a mesh: coupled modes for a guide with a bump, and a radial equation for a
+  conducting cylinder in a shell.

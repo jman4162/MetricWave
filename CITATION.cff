@@ -1,0 +1,11 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "MetricWave: Transformation electromagnetics, from a coordinate map to materials that can be built"
+abstract: "Computes the medium that a coordinate map calls for, simplifies it to real materials, and measures how much of the wanted result is left."
+type: software
+authors:
+  - family-names: Hodge
+    given-names: John
+version: 0.1.0
+license: Apache-2.0
+repository-code: "https://github.com/jman4162/MetricWave"

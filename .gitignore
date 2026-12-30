@@ -1,0 +1,30 @@
+# Private working notes, specs and papers (this repository is public)
+local/
+*.local.md
+*.pdf
+docs/superpowers/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.venv
+
+# Tooling caches
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Docs build and example output
+site/
+examples/output/
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/
