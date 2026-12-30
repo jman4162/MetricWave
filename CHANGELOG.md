@@ -11,3 +11,10 @@ First version.
 - Fields: plane wave and TE10 references, transport through a map, and a Maxwell residual.
 - References without a mesh: coupled modes for a guide with a bump, and a radial equation for a
   conducting cylinder in a shell.
+- EdgeFEM: `GuideMesh` solves a guide with a bump on a mesh of its physical shape, with any scalar
+  filling, and returns S-parameters and fields.
+- MetaRetrieval: dispersion models and retrievals as palette entries.
+- `GapStudy`: devices against frequencies, with the evidence behind each number and the absorbed power
+  next to the reflection. File formats `metricwave.study/1` and `metricwave.medium/1`.
+- Figures of the two spaces, the permittivity, the field and the gap.
+- Examples: a bump hidden in a WR-90 guide, and a conducting cylinder in a shell.
