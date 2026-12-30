@@ -172,7 +172,17 @@ def gap(study: GapStudy, value: str, *, axes: Any = None) -> Any:
                 ax.barh(place, reference, height=0.5, color=SERIES[0], zorder=2)
             if solved is not None:
                 solved_any = True
-                ax.plot(solved, place, "o", ms=8, color=SERIES[1], mec=SURFACE, mew=2, zorder=3, clip_on=False)
+                ax.plot(
+                    solved,
+                    place,
+                    "o",
+                    ms=8,
+                    color=SERIES[1],
+                    mec=SURFACE,
+                    mew=2,
+                    zorder=3,
+                    clip_on=False,
+                )
             shown = [v for v in (reference, solved) if v is not None]
             if shown:
                 label = f"{(solved if solved is not None else reference):.3f}"
