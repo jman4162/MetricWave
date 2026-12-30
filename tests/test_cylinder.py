@@ -39,8 +39,9 @@ def reduced(x):
 
 
 def test_reduced_parameters_still_scatter():
+    """0.275965 also comes from a series start at the wall, E ~ (r - a)^s with s(s - 1) = m^2."""
     width = shell_scattering(reduced, INNER, OUTER, K0).width / BARE.width
-    assert width == pytest.approx(0.277, abs=0.003)
+    assert width == pytest.approx(0.275965, abs=2e-5)
 
 
 def test_media_without_the_symmetry_are_refused():
