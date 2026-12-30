@@ -18,6 +18,7 @@ from typing import Any
 
 import numpy as np
 from numpy.typing import ArrayLike
+from scipy.spatial import cKDTree
 
 from metricwave.conventions import ComplexArray, FloatArray
 from metricwave.maps import WaveguideBump, as_points
@@ -26,13 +27,32 @@ from metricwave.reference.waveguide import GuideResult, check_band
 
 WALLS, PORT_1, PORT_2, VOLUME, FIRST_TET = 1, 2, 3, 100, 1000
 
+# Set for the mesh and put back afterwards, so that an open Gmsh session has no influence on it.
+MESH_OPTIONS = {
+    "General.Terminal": 0,
+    "Mesh.Algorithm": 6,
+    "Mesh.Algorithm3D": 1,
+    "Mesh.Binary": 0,
+    "Mesh.ElementOrder": 1,
+    "Mesh.MeshSizeExtendFromBoundary": 0,
+    "Mesh.MeshSizeFactor": 1,
+    "Mesh.MeshSizeFromCurvature": 0,
+    "Mesh.MeshSizeFromPoints": 0,
+    "Mesh.MshFileVersion": 2.2,
+    "Mesh.RecombineAll": 0,
+    "Mesh.SaveAll": 0,
+    "Mesh.ScalingFactor": 1,
+    "Mesh.SubdivisionAlgorithm": 0,
+}
+
 
 def _import(name: str) -> ModuleType:
     try:
         return __import__(name)
     except ImportError as error:
         raise ImportError(
-            f'{name} is needed to run EdgeFEM: pip install "metricwave[edgefem]"'
+            f'{name} is needed to run EdgeFEM: pip install "metricwave[edgefem]". EdgeFEM has '
+            "wheels for macOS and Linux on Python 3.11 to 3.13"
         ) from error
 
 
@@ -40,8 +60,9 @@ def _import(name: str) -> ModuleType:
 class GuideMesh:
     """Tetrahedral mesh of a guide with a bump, reusable for any filling and frequency.
 
-    ``centroids`` holds the point of each tetrahedron at which a profile is sampled. Build it with
-    ``GuideMesh.build``.
+    ``samples`` holds the point at which each tetrahedron reads a profile: its centroid, or the
+    nearest point of the guide if the centroid of a flat-sided element lies inside the curved wall.
+    Build it with ``GuideMesh.build``.
     """
 
     bump: WaveguideBump
@@ -52,29 +73,48 @@ class GuideMesh:
     nodes: FloatArray
     tets: np.ndarray[Any, np.dtype[np.int64]]
     centroids: FloatArray = field(init=False)
+    samples: FloatArray = field(init=False)
 
     def __post_init__(self) -> None:
         self.centroids = self.nodes[self.tets].mean(axis=1)
+        self.samples = self.centroids.copy()
+        inside = self.bump.covers(self.samples)
+        if not np.all(inside):
+            reach = self.half_length + 2 * self.bump.height * self.bump.width
+            foot = np.zeros((20001, 3))
+            foot[:, 2] = np.linspace(-reach, reach, len(foot))
+            wall = self.bump.forward(foot)[:, [0, 2]]
+            _, nearest = cKDTree(wall).query(self.samples[~inside][:, [0, 2]])
+            self.samples[np.ix_(~inside, [0, 2])] = wall[nearest]
 
     @classmethod
     def build(
-        cls, bump: WaveguideBump, half_length: float, size: float, height: float = 4e-3
+        cls, bump: WaveguideBump, half_length: float, size: float, height: float | None = None
     ) -> GuideMesh:
         """Mesh the guide between z = -half_length and z = +half_length.
 
         ``size`` is the element size in metres in air; it shrinks with the ideal index. The guide
-        has the ``height`` along y of a thin slice, since the TE10 field does not vary along y.
+        is a slice of ``height`` along y, by default 0.175 widths, since the TE10 field does not vary
+        along y. The guide must be straight at the ports to a thousandth of its width.
         """
         if not 0 < size < bump.width:
             raise ValueError(f"the element size must be between 0 and the width, got {size}")
-        if not half_length > 2 * bump.width:
-            raise ValueError("the ports must be at least two widths away from the bump")
+        nearest = bump.straight_beyond(1e-3)
+        if not half_length >= max(nearest, bump.width):
+            raise ValueError(
+                f"the guide is not straight at the ports: half_length must be at least "
+                f"{max(nearest, bump.width):.4g} m for this bump"
+            )
+        if height is None:
+            height = 0.175 * bump.width
         em = _import("pyedgefem")
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "guide.msh"
             _write_mesh(bump, half_length, size, height, path)
             _tag_each_tet(path)
             mesh = em.load_gmsh(str(path))
+        if not {WALLS, PORT_1, PORT_2} <= set(np.unique(mesh.tri_phys()).tolist()):
+            raise RuntimeError("the mesh lacks its walls or ports")
         nodes = np.asarray(mesh.node_coords(), dtype=np.float64)
         tets = np.asarray(mesh.tet_nodes(), dtype=np.int64)
         return cls(bump, half_length, size, height, mesh, nodes, tets)
@@ -107,7 +147,7 @@ class GuideMesh:
         return e.reshape(x.shape), result
 
     def _materials(self, profile: Profile) -> ScalarMedium:
-        medium = profile(self.centroids)
+        medium = profile(self.samples)
         near = np.abs(np.abs(self.nodes[self.tets][..., 2]) - self.half_length) < 1e-9
         at_port = np.any(near, axis=1)
         for values in (medium.eps, medium.mu):
@@ -152,8 +192,6 @@ class GuideMesh:
         return GuideResult(frequency, complex(s[0, 0]), complex(s[1, 0]), self.half_length, source)
 
     def _evaluate(self, em: ModuleType, solution: ComplexArray, points: FloatArray) -> ComplexArray:
-        from scipy.spatial import cKDTree
-
         _, candidates = cKDTree(self.centroids).query(points, k=min(40, len(self.tets)))
         corners = self.nodes[self.tets[candidates]]  # point, candidate, corner, xyz
         sides = np.swapaxes(corners[:, :, 1:] - corners[:, :, :1], -1, -2)
@@ -197,10 +235,16 @@ def _write_mesh(bump: WaveguideBump, half: float, size: float, height: float, pa
 
     started = not gmsh.isInitialized()
     if started:
-        gmsh.initialize(interruptible=False)
+        gmsh.initialize(readConfigFiles=False, interruptible=False)
+    options = {**MESH_OPTIONS, "Mesh.MeshSizeMax": size, "Mesh.MeshSizeMin": size / 3}
+    before = {name: gmsh.option.getNumber(name) for name in options}
+    current = "" if started else gmsh.model.getCurrent()
+    added = False
     try:
-        gmsh.option.setNumber("General.Terminal", 0)
+        for name, value in options.items():
+            gmsh.option.setNumber(name, value)
         gmsh.model.add("metricwave guide")
+        added = True
         occ, model = gmsh.model.occ, gmsh.model
         points = [occ.addPoint(px, 0, pz) for px, pz in outline]
         far = [occ.addPoint(a, 0, half), occ.addPoint(a, 0, -half)]
@@ -222,21 +266,19 @@ def _write_mesh(bump: WaveguideBump, half: float, size: float, height: float, pa
             model.addPhysicalGroup(2, members, physical)
         model.addPhysicalGroup(3, [tag for _, tag in model.getEntities(3)], VOLUME)
         model.mesh.setSizeCallback(element_size)
-        for name, value in (
-            ("MeshSizeMax", size),
-            ("MeshSizeMin", size / 3),
-            ("MeshSizeExtendFromBoundary", 0),
-            ("MeshSizeFromPoints", 0),
-            ("MshFileVersion", 2.2),
-        ):
-            gmsh.option.setNumber(f"Mesh.{name}", value)
         model.mesh.generate(3)
         gmsh.write(str(path))
-        model.mesh.removeSizeCallback()
-        model.remove()
     finally:
         if started:
             gmsh.finalize()
+        else:
+            if added:
+                gmsh.model.mesh.removeSizeCallback()
+                gmsh.model.remove()
+                if current:
+                    gmsh.model.setCurrent(current)
+            for name, value in before.items():
+                gmsh.option.setNumber(name, value)
 
 
 def _tag_each_tet(path: Path) -> None:

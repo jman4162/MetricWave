@@ -7,12 +7,14 @@ outside its domain, and a map known to fold or to have a singular point cannot b
 
 from __future__ import annotations
 
+import warnings
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from enum import StrEnum
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
+from scipy.spatial import cKDTree
 
 from metricwave.conventions import ComplexArray, FloatArray
 
@@ -26,6 +28,10 @@ class MapError(ValueError):
 
 class OutsideDomain(MapError):
     """A point lies where the map is not defined."""
+
+
+class MapWarning(UserWarning):
+    """A map is used that is neither proven one-to-one nor inspected."""
 
 
 class OneToOne(StrEnum):
@@ -48,6 +54,23 @@ def as_points(points: ArrayLike) -> FloatArray:
 
 class Map(ABC):
     """A smooth map x = F(X). Subclasses fill in the underscored methods."""
+
+    # Set once the map was inspected without findings, or a warning was given.
+    _settled: bool = False
+
+    def warn_if_unproven(self) -> None:
+        """Warn once per map if nothing shows that it is one-to-one."""
+        if self._settled:
+            return
+        self._settled = True
+        status, reason = self.one_to_one()
+        if status is not OneToOne.PROVEN:
+            warnings.warn(
+                f"the map is {status} to be one-to-one: {reason}. Run inspect() on points that "
+                "fill the device",
+                MapWarning,
+                stacklevel=3,
+            )
 
     def forward(self, virtual: ArrayLike) -> FloatArray:
         """Physical points of virtual points."""
@@ -197,7 +220,8 @@ class RadialShell(Map):
         r = np.hypot(x[..., 0], x[..., 1])
         if np.any(r < self.inner * (1 - 1e-12)):
             raise OutsideDomain(f"a point lies inside the inner wall at {self.inner:.6g} m")
-        R = np.where(r < self.outer, self.core + (r - self.inner) / self.slope, r)
+        depth = np.maximum(r - self.inner, 0.0)
+        R = np.where(r < self.outer, self.core + depth / self.slope, r)
         return x * np.stack([R / r, R / r, np.ones_like(r)], axis=-1)
 
     def _jacobian(self, X: FloatArray) -> FloatArray:
@@ -223,6 +247,9 @@ class Conformal2D(Map):
     The plane is read as w = z + jx, and ``f`` with derivative ``df`` must be analytic on the
     rectangle ``z`` by ``x`` (infinite limits are allowed for z). For E along y the medium of such
     a map is an ordinary dielectric, eps = 1/|f'|^2 with mu = 1.
+
+    ``curvature`` is an upper bound on abs(f'') over the rectangle, if you know one. With it, samples
+    of f' on the edge can prove that the map is one-to-one; without it they cannot.
     """
 
     def __init__(
@@ -232,10 +259,15 @@ class Conformal2D(Map):
         *,
         z: tuple[float, float],
         x: tuple[float, float],
+        curvature: float | None = None,
     ) -> None:
         if not (z[0] < z[1] and x[0] < x[1] and np.all(np.isfinite(x))):
             raise ValueError("need z[0] < z[1] and finite x[0] < x[1]")
-        self.f, self.df, self.z, self.x = f, df, z, x
+        self.f, self.df, self.z, self.x, self.curvature = f, df, z, x, curvature
+        self._starts: tuple[cKDTree, ComplexArray] | None = None
+        status, reason = self.one_to_one()
+        if status is OneToOne.FOLDED:
+            raise MapError(f"the map folds or is singular: {reason}")
 
     def derivative(self, virtual: ArrayLike) -> ComplexArray:
         """Values of f' at virtual points."""
@@ -243,25 +275,40 @@ class Conformal2D(Map):
         return self.df(X[..., 2] + 1j * X[..., 0])
 
     def one_to_one(self, samples: int = 4001) -> tuple[OneToOne, str]:
-        """Test f' on the boundary of the rectangle.
+        """Test f' on the edge of the rectangle.
 
         An analytic f with Re f' > 0 on a convex domain takes no value twice, and Re f' is smallest
-        on the boundary because it is harmonic. The samples must be dense enough that Re f' cannot
-        reach zero between two of them. A zero of f' inside is a fold.
+        on the edge because it is harmonic. Between two samples a distance h apart it cannot fall
+        by more than ``curvature`` * h / 2. The bound also rules out a pole inside, which samples on
+        the edge cannot. If f' turns around zero along the edge, it has a zero or a pole inside.
         """
         if not np.all(np.isfinite(self.z)):
             return OneToOne.NOT_PROVEN, "the rectangle is unbounded, so its edge was not sampled"
         (z0, z1), (x0, x1) = self.z, self.x
         z, x = np.linspace(z0, z1, samples), np.linspace(x0, x1, samples)
         edge = np.concatenate([z + 1j * x0, z1 + 1j * x, z[::-1] + 1j * x1, z0 + 1j * x[::-1]])
-        slope = self.df(edge)
-        zeros = round(float(np.sum(np.angle(slope[1:] / slope[:-1]))) / (2 * np.pi))
-        if zeros != 0:
-            return OneToOne.FOLDED, f"f' has {zeros} zero(s) inside the rectangle"
-        lowest, step = float(slope.real.min()), float(np.abs(np.diff(slope)).max())
-        if lowest > step:
+        with np.errstate(all="ignore"):
+            slope = np.asarray(self.df(edge), dtype=np.complex128)
+        size = np.abs(slope)
+        if not np.all(np.isfinite(slope)) or size.min() <= 1e-12 * size.max():
+            return OneToOne.FOLDED, "f' is zero or infinite on the edge of the rectangle"
+        turns = np.angle(slope[1:] / slope[:-1])
+        if np.abs(turns).max() > 1.0:
+            return OneToOne.NOT_PROVEN, "f' changes too fast along the edge to be sampled"
+        around = round(float(turns.sum()) / (2 * np.pi))
+        if around != 0:
+            what = "zero" if around > 0 else "pole"
+            return OneToOne.FOLDED, f"f' has a {what} inside the rectangle"
+        lowest = float(slope.real.min())
+        if self.curvature is None:
+            return (
+                OneToOne.NOT_PROVEN,
+                f"Re f' >= {lowest:.3g} at samples on the edge, and no bound on f'' was given",
+            )
+        lowest -= self.curvature * float(np.abs(np.diff(edge)).max()) / 2
+        if lowest > 0:
             return OneToOne.PROVEN, f"Re f' >= {lowest:.3g} on the edge of a convex domain"
-        return OneToOne.NOT_PROVEN, f"Re f' falls to {lowest:.3g} on the edge"
+        return OneToOne.NOT_PROVEN, f"Re f' may fall to {lowest:.3g} on the edge"
 
     def _contains(self, X: FloatArray) -> BoolArray:
         slack = 1e-9 * (self.x[1] - self.x[0])
@@ -302,7 +349,17 @@ class Conformal2D(Map):
         return solved & self._contains(self._plane(x[..., 1], W))
 
     def _guess(self, w: ComplexArray) -> ComplexArray:
-        return w.copy()
+        """Start of Newton's method: the point of a coarse grid whose image is nearest."""
+        if not np.all(np.isfinite(self.z)):
+            return w.copy()
+        if self._starts is None:
+            z, x = np.linspace(*self.z, 81), np.linspace(*self.x, 81)
+            grid = (z[:, None] + 1j * x).ravel()
+            image = self.f(grid)
+            grid, image = grid[np.isfinite(image)], image[np.isfinite(image)]
+            self._starts = cKDTree(np.stack([image.real, image.imag], -1)), grid
+        tree, grid = self._starts
+        return np.asarray(grid[tree.query(np.stack([w.real, w.imag], -1))[1]])
 
     def _jacobian(self, X: FloatArray) -> FloatArray:
         slope = self.df(X[..., 2] + 1j * X[..., 0])
@@ -352,6 +409,17 @@ class WaveguideBump(Conformal2D):
         """How much longer the imitated straight guide is than the device, 2A."""
         return 2 * self.height * self.width
 
+    def tail(self, distance: float) -> float:
+        """How far abs(f')^2 can be from 1 beyond this virtual distance from the middle."""
+        return float(
+            8 * self.height * self.steepness * np.exp(-2 * self.steepness * distance / self.width)
+        )
+
+    def straight_beyond(self, tolerance: float = 1e-3) -> float:
+        """Physical z beyond which the wall is within ``tolerance`` widths of straight."""
+        rise = 2 * self.height * np.sin(2 * self.steepness) / tolerance
+        return float(self.width * max(np.log(rise) / (2 * self.steepness) - self.height, 0.0))
+
     @property
     def bump_height(self) -> float:
         """Height of the bump above the flat wall."""
@@ -370,8 +438,8 @@ class WaveguideBump(Conformal2D):
 class CallableMap(Map):
     """A map from functions. The inverse and the Jacobian are found numerically if left out.
 
-    ``step`` is the finite-difference step in metres. It should be small against the features of the
-    map; the default suits structures of centimetres.
+    ``step`` is the finite-difference step in metres; the default suits structures of centimetres. A
+    step too coarse for the map is refused.
     """
 
     def __init__(
@@ -398,15 +466,27 @@ class CallableMap(Map):
     def _jacobian(self, X: FloatArray) -> FloatArray:
         if self._a is not None:
             return np.asarray(self._a(X), dtype=np.float64)
-        return finite_difference(self._forward, X, self.step)
+        out = finite_difference(self._forward, X, self.step)
+        # The golden ratio, because a ripple can fit a whole number of times into two steps whose
+        # ratio is a simple fraction, and would vanish from both.
+        other = finite_difference(self._forward, X, 0.618034 * self.step)
+        if np.any(np.abs(out - other) > 1e-4 * np.abs(out).max(axis=(-1, -2), keepdims=True)):
+            raise MapError(
+                f"the numerical Jacobian changes with the step of {self.step:.3g} m. Pass a smaller "
+                "step, or the Jacobian itself if the map has a kink"
+            )
+        return out
 
     def _inverse(self, x: FloatArray) -> FloatArray:
         if self._g is not None:
             return np.asarray(self._g(x), dtype=np.float64)
+        if x.size == 0:
+            return x.copy()
         X = x.copy()
         scale = max(float(np.ptp(x.reshape(-1, 3), axis=0).max()), 1e3 * self.step)
         for _ in range(60):
-            step = np.linalg.solve(self._jacobian(X), (self._forward(X) - x)[..., None])[..., 0]
+            slope = self._jacobian(X) if self._a else finite_difference(self._forward, X, self.step)
+            step = np.linalg.solve(slope, (self._forward(X) - x)[..., None])[..., 0]
             X = X - step
             if not np.any(np.abs(step) > 1e-14 * scale):
                 break

@@ -153,60 +153,72 @@ def electric_field(
 
 
 def gap(study: GapStudy, value: str, *, axes: Any = None) -> Any:
-    """One value for every device: a panel per frequency, bars per device, a dot if solved."""
-    frequencies = sorted({row.frequency for row in study.rows})
-    rungs = list(dict.fromkeys(row.rung for row in study.rows))
+    """One value for every device: a panel per frequency, bars per device, a dot if solved.
+
+    Absorbed power of a thousandth or more is written next to |S11|, which loss lowers too.
+    """
+    rows = [row for row in study.rows if value in row.values]
+    if not rows:
+        raise ValueError(f"no row of the study has a value named {value!r}")
+    frequencies = sorted({row.frequency for row in rows})
+    rungs = list(dict.fromkeys(row.rung for row in rows))
     if axes is None:
         size = (3.1 * len(frequencies) + 1.6, 0.55 * len(rungs) + 1.4)
         axes = _pyplot().subplots(
             1, len(frequencies), figsize=size, sharey=True, squeeze=False, layout="constrained"
         )[1][0]
-    top = max(row.values[value] for row in study.rows if value in row.values)
-    solved_any = False
+    top = max(row.values[value] for row in rows)
     for ax, f in zip(axes, frequencies, strict=True):
         for place, rung in enumerate(rungs):
-            found = {r.evidence: r.values[value] for r in study.select(rung=rung, frequency=f)}
+            found = {r.evidence: r for r in rows if r.rung == rung and r.frequency == f}
+            if not found:
+                continue
             solved = found.pop(Evidence.SOLVED, None)
             reference = next(iter(found.values()), None)
             if reference is not None:
-                ax.barh(place, reference, height=0.5, color=SERIES[0], zorder=2)
+                ax.barh(place, reference.values[value], height=0.5, color=SERIES[0], zorder=2)
             if solved is not None:
-                solved_any = True
-                ax.plot(
-                    solved,
-                    place,
-                    "o",
-                    ms=8,
-                    color=SERIES[1],
-                    mec=SURFACE,
-                    mew=2,
-                    zorder=3,
-                    clip_on=False,
-                )
-            shown = [v for v in (reference, solved) if v is not None]
-            if shown:
-                label = f"{(solved if solved is not None else reference):.3f}"
-                ax.text(max(shown) + 0.04 * top, place, label, va="center", fontsize=8, color=INK)
-        ax.set_xlim(0, 1.2 * top)
+                look: dict[str, Any] = {"ms": 8, "color": SERIES[1], "mec": SURFACE, "mew": 2}
+                ax.plot(solved.values[value], place, "o", zorder=3, clip_on=False, **look)
+            best = solved or reference
+            assert best is not None
+            label = f"{best.values[value]:.3f}"
+            absorbed = best.values.get("absorbed", 0.0)
+            if value == "|S11|" and absorbed >= 1e-3:
+                label += f"\n{absorbed:.1%} absorbed"
+            right = max(r.values[value] for r in (reference, solved) if r is not None)
+            ax.text(right + 0.05 * top, place, label, va="center", fontsize=8, color=INK)
+        ax.set_xlim(0, 1.35 * top)
         ax.set_xlabel(value)
         ax.grid(axis="x", color=GRID, lw=0.8, zorder=0)
         _style(ax, f"{f / 1e9:g} GHz")
         ax.spines["left"].set_visible(False)
-        ax.tick_params(axis="y", length=0)
+        ax.tick_params(axis="y", length=0, pad=8)
     axes[0].set_yticks(range(len(rungs)), rungs, color=INK)
     axes[0].set_ylim(len(rungs) - 0.5, -0.5)
-    if solved_any:
-        from matplotlib.lines import Line2D
-        from matplotlib.patches import Patch
-
-        dot = Line2D([], [], marker="o", ls="", ms=8, color=SERIES[1], mec=SURFACE, mew=2)
-        axes[0].figure.legend(
-            [Patch(color=SERIES[0]), dot],
-            ["model", "solved in EdgeFEM (number shown)"],
-            loc="outside lower center",
-            ncols=2,
-            frameon=False,
-            fontsize=8,
-            labelcolor=INK,
-        )
+    _evidence_legend(axes[0].figure, {row.evidence for row in rows})
     return axes
+
+
+def _evidence_legend(figure: Any, kinds: set[Evidence]) -> None:
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import Patch
+
+    handles: list[Any] = []
+    labels = []
+    if bars := [str(kind) for kind in (Evidence.EXACT, Evidence.MODEL) if kind in kinds]:
+        handles.append(Patch(color=SERIES[0]))
+        labels.append(" or ".join(bars))
+    if Evidence.SOLVED in kinds:
+        look: dict[str, Any] = {"ms": 8, "color": SERIES[1], "mec": SURFACE, "mew": 2}
+        handles.append(Line2D([], [], marker="o", ls="", **look))
+        labels.append("solved by a field solver" + (" (number shown)" if bars else ""))
+    figure.legend(
+        handles,
+        labels,
+        loc="outside lower center",
+        ncols=2,
+        frameon=False,
+        fontsize=8,
+        labelcolor=INK,
+    )

@@ -40,7 +40,7 @@ AFFINE = mw.Affine(rotation([1, 2, 3], 0.7) @ np.diag([1.2, 0.9, 1.0]), [0.1, -0
 def test_round_trip_and_jacobian(mapping, points):
     extent = np.ptp(points, axis=0).max()
     assert np.abs(mapping.inverse(mapping.forward(points)) - points).max() < 1e-10 * extent
-    report = mw.inspect(mapping, points)
+    report = mw.inspect(mapping, points, step=1e-5 * extent)
     assert report.findings == ()
     assert report.status is mw.OneToOne.PROVEN
     assert report.jacobian_error < 1e-8
@@ -87,18 +87,24 @@ def test_bump_geometry_and_permittivity_range():
 def test_fold_rule_agrees_with_the_zeros_of_the_derivative(steepness, excess):
     height = excess * np.cos(steepness) ** 2 / steepness
     rate = steepness / A
-    slope = mw.Conformal2D(
-        lambda w: w - height * A * np.tanh(rate * (w - 1j * A)),
-        lambda w: 1 - height * steepness * (1 - np.tanh(rate * (w - 1j * A)) ** 2),
-        z=(-9 * A, 9 * A),
-        x=(0, A),
-    )
-    status, _ = slope.one_to_one(samples=20001)
+    # abs(sech^2) <= 1/cos^2 and abs(tanh) <= max(1, tan) on the strip
+    bound = 2 * height * steepness**2 / A * max(1, np.tan(steepness)) / np.cos(steepness) ** 2
+
+    def build():
+        return mw.Conformal2D(
+            lambda w: w - height * A * np.tanh(rate * (w - 1j * A)),
+            lambda w: 1 - height * steepness * (1 - np.tanh(rate * (w - 1j * A)) ** 2),
+            z=(-9 * A, 9 * A),
+            x=(0, A),
+            curvature=bound,
+        )
+
     if excess < 1:
-        assert status is mw.OneToOne.PROVEN
+        assert build().one_to_one(samples=40001)[0] is mw.OneToOne.PROVEN
         assert mw.WaveguideBump(A, height, steepness).one_to_one()[0] is mw.OneToOne.PROVEN
     else:
-        assert status is mw.OneToOne.FOLDED
+        with pytest.raises(mw.MapError, match="zero inside"):
+            build()
         with pytest.raises(mw.MapError, match="folds"):
             mw.WaveguideBump(A, height, steepness)
 

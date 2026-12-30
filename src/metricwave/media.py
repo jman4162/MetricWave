@@ -96,7 +96,11 @@ class Medium:
         if coupling > tolerance:
             problems["coupling"] = f"{e_axis} is coupled to the plane by up to {coupling:.2g}"
         block = self.mu[..., plane, :][..., :, plane]
-        mean = np.sqrt(np.linalg.det(block))
+        # Half the trace keeps the sign of an isotropic block; the root of the determinant does not.
+        half_trace = (block[..., 0, 0] + block[..., 1, 1]) / 2
+        off = np.abs(block - half_trace[..., None, None] * np.eye(2)).max(axis=(-1, -2))
+        isotropic = off <= tolerance * np.abs(half_trace)
+        mean = np.where(isotropic, half_trace, np.sqrt(np.linalg.det(block)))
         rest = np.abs(block - mean[..., None, None] * np.eye(2)).max(axis=(-1, -2))
         spread = float((rest / np.abs(mean)).max(initial=0))
         if spread > tolerance:
@@ -126,8 +130,10 @@ def transform_medium(
     """Tensors of the device at physical points.
 
     ``eps`` and ``mu`` describe virtual space: a number, a 3x3 tensor, or a function of virtual
-    points returning one number or one tensor per point.
+    points returning one number or one tensor per point. A map that is not proven one-to-one gives
+    a ``MapWarning`` unless ``inspect`` found nothing wrong with it.
     """
+    mapping.warn_if_unproven()
     x = as_points(physical)
     X = mapping.inverse(x)
     A = mapping.jacobian(X)
@@ -226,7 +232,7 @@ def pixelate(
     """Average the device over cubes with edge ``size``, centred on the origin's grid.
 
     ``contains`` tells which physical points belong to the device (a map's ``covers``), so a cube cut by a wall averages
-    over the part inside. A device that does not vary along an axis may be averaged over it.
+    over the part inside. A point in a cube with no sample inside keeps its own value.
     """
     if not size > 0:
         raise ValueError(f"the cube size must be positive, got {size}")
@@ -240,17 +246,17 @@ def pixelate(
         cloud = (cells[:, None, :] * size + offsets).reshape(-1, 3)
         inside = np.asarray(contains(cloud), dtype=np.bool_)
         owner = np.repeat(np.arange(len(cells)), len(offsets))[inside]
-        # The points asked for count too, so that a sliver of a cell is never empty.
         found, own = profile(cloud[inside]), profile(flat)
-        owner = np.concatenate([owner, member])
         count = np.bincount(owner, minlength=len(cells))
+        empty = count[member] == 0
         means = []
         for name in ("eps", "mu"):
-            values = np.concatenate([getattr(found, name), getattr(own, name)])
+            values = getattr(found, name)
             total = np.bincount(owner, values.real, len(cells)) + 1j * np.bincount(
                 owner, values.imag, len(cells)
             )
-            means.append((total / count)[member].reshape(points.shape[:-1]))
+            mean = (total / np.maximum(count, 1))[member]
+            means.append(np.where(empty, getattr(own, name), mean).reshape(points.shape[:-1]))
         return ScalarMedium(points, means[0], means[1], own.forced)
 
     return blocks

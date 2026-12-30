@@ -79,7 +79,7 @@ def test_gain_is_refused_with_a_hint():
 
 def test_a_fold_in_a_function_is_refused():
     flip = np.array([1, 1, -1.0])
-    with pytest.raises(mw.MapError, match="folds"):
+    with pytest.warns(mw.MapWarning), pytest.raises(mw.MapError, match="folds"):
         mw.transform_medium(mw.CallableMap(lambda X: X * flip, lambda x: x * flip), INSIDE)
 
 
@@ -110,4 +110,4 @@ def test_pixels_average_over_the_part_inside():
     fine = mw.pixelate(ideal, 1e-5, BUMP.covers, samples=3)(few).eps
     np.testing.assert_allclose(fine, ideal(few).eps, rtol=2e-3)
     same = mw.pixelate(ideal, 1.0, lambda x: np.zeros(len(x), bool))(few).eps
-    np.testing.assert_allclose(same, ideal(few).eps.mean())
+    np.testing.assert_allclose(same, ideal(few).eps)

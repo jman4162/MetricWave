@@ -22,7 +22,8 @@ print(0.30 < abs(bare.s11) < 0.36)  # True
 
 One mesh serves every device and frequency. Each tetrahedron gets the value of the profile at its
 centroid. `mesh.electric_field(profile, frequency, points)` gives the field for comparison with
-`transport`. Tetrahedra at the ports must be air.
+`transport`. The ports must lie where the guide is straight to a thousandth of its width, with air next
+to them. An open Gmsh session keeps its models and options, but loses its mesh size callback.
 
 **MetaRetrieval** (`pip install "metricwave[materials]"`) supplies materials: a fitted `Dispersion`, or
 a retrieval of a measured or simulated sample. Its refusals apply, for instance outside the measured

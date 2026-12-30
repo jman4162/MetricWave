@@ -37,8 +37,12 @@ def plane_wave(
 ) -> FieldFunction:
     """Plane wave of 1 V/m in air, travelling along ``direction``."""
     k = np.asarray(direction, dtype=np.float64)
-    k = k / np.linalg.norm(k)
     e0 = np.asarray(polarization, dtype=np.complex128)
+    if not np.linalg.norm(k) > 0:
+        raise ValueError("the direction must not be zero")
+    if not np.linalg.norm(e0) > 0:
+        raise ValueError("the polarization must not be zero")
+    k = k / np.linalg.norm(k)
     e0 = e0 / np.linalg.norm(e0)
     if abs(np.dot(k, e0)) > 1e-9:
         raise ValueError("the polarization must be perpendicular to the direction")
@@ -74,6 +78,7 @@ def te10(frequency: float, width: float) -> FieldFunction:
 
 def transport(mapping: Map, reference: FieldFunction) -> FieldFunction:
     """Carry a virtual field into physical space: E = A^-T E_virtual, and the same for H."""
+    mapping.warn_if_unproven()
 
     def field(points: FloatArray) -> Field:
         x = as_points(points)

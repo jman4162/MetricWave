@@ -18,6 +18,7 @@ def wavy(X):
 
 MAP = mw.CallableMap(wavy, step=LAMBDA / 300)
 POINTS = RNG.uniform(-LAMBDA, LAMBDA, (60, 3))
+assert mw.inspect(MAP, POINTS).usable
 WAVE = mw.plane_wave(F, [1, 2, 3], [2, -1, 0])
 
 
@@ -34,7 +35,8 @@ def test_transported_wave_solves_maxwell_in_the_transformed_medium():
 def test_the_check_can_fail():
     """The same map with its Jacobian transposed, and with the medium left out."""
     wrong = mw.CallableMap(wavy, jacobian=lambda X: np.swapaxes(MAP.jacobian(X), -1, -2))
-    assert min(residuals(mw.transport(MAP, WAVE), wrong)) > 1e-2
+    with pytest.warns(mw.MapWarning):
+        assert min(residuals(mw.transport(MAP, WAVE), wrong)) > 1e-2
     assert min(residuals(mw.transport(MAP, WAVE), mw.Affine(np.eye(3)))) > 1e-2
 
 

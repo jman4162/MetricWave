@@ -69,7 +69,7 @@ def test_bad_fillings_and_sizes_are_refused(guide):
         guide.solve(IDEAL, 10)
     with pytest.raises(ValueError, match="element size"):
         GuideMesh.build(BUMP, 4 * A, 1.4)
-    with pytest.raises(ValueError, match="two widths"):
+    with pytest.raises(ValueError, match="straight"):
         GuideMesh.build(BUMP, A, 1.4e-3)
 
 

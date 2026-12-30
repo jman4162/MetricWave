@@ -33,8 +33,9 @@ uv run python examples/waveguide_bump.py --edgefem
 
 ## Traps
 
-- The coupled-mode model must reach about six widths from the bump. A shorter one is off by 0.1 dB at
-  12 GHz.
+- The tails of the bump fall as exp(-2 steepness |z|/a). A model or a mesh that ends too early gives a
+  wrong reflection and no error, so `solve_guide` and `GuideMesh` compute the length they need.
+- An open Gmsh session leaks options into the mesh. Every option that matters is in `MESH_OPTIONS`.
 - The cut at 3.5 widths costs 0.75° of phase. That is the device and not the solver.
 - `reference/cylinder.py` needs an absolute tolerance far above the smallest float, or SciPy's first
   step overflows.

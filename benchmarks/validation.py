@@ -8,6 +8,7 @@ The bars were set before EdgeFEM was run on the devices. A bar that is missed is
 
 from __future__ import annotations
 
+import warnings
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from multiprocessing import get_context
@@ -74,16 +75,19 @@ def theory() -> list[Bar]:
     )
 
     warp = mw.CallableMap(_wavy, step=1e-4)
+    assert mw.inspect(warp, points).usable
     wave = mw.plane_wave(10e9, [1, 2, 3], [2, -1, 0])
     wrong = mw.CallableMap(_wavy, jacobian=lambda X: np.swapaxes(warp.jacobian(X), -1, -2))
-    right, broken = (
-        max(
-            mw.maxwell_residual(
-                mw.transport(warp, wave), lambda x, m=m: mw.transform_medium(m, x), points, 7e-5
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", mw.MapWarning)  # one of the two is wrong on purpose
+        right, broken = (
+            max(
+                mw.maxwell_residual(
+                    mw.transport(warp, wave), lambda x, m=m: mw.transform_medium(m, x), points, 7e-5
+                )
             )
+            for m in (warp, wrong)
         )
-        for m in (warp, wrong)
-    )
     out.append(
         Bar(
             "Maxwell residual of a plane wave carried through a smooth 3-D map",
@@ -205,13 +209,19 @@ def edgefem() -> tuple[list[Bar], str]:
         )
     )
     lines = [
-        "| Device | GHz | Coupled modes | " + " | ".join(f"{s * 1e3:g} mm" for s in SIZES) + " |",
-        "|---|---|---|" + "---|" * len(SIZES),
+        "| Device | GHz | Coupled modes | "
+        + " | ".join(f"{s * 1e3:g} mm" for s in SIZES)
+        + f" | Absorbed, {SIZES[-1] * 1e3:g} mm |",
+        "|---|---|---|" + "---|" * (len(SIZES) + 1),
     ]
     for name in want:
         for i, f in enumerate(FREQUENCIES):
             cells = " | ".join(f"{abs(found[name][i][0]):.4f}" for _, found in meshes)
-            lines.append(f"| {name} | {f / 1e9:g} | {want[name][i]:.4f} | {cells} |")
+            s11, s21 = meshes[-1][1][name][i]
+            absorbed = 1 - abs(s11) ** 2 - abs(s21) ** 2
+            lines.append(
+                f"| {name} | {f / 1e9:g} | {want[name][i]:.4f} | {cells} | {absorbed:.4f} |"
+            )
     counts = ", ".join(f"{count:,}" for count, _ in meshes)
     lines += [
         "",
@@ -255,7 +265,10 @@ LIMITS = """
 - The coupled-mode solver uses the map for the shape of the guide, so for the graded device it is a
   weaker check than EdgeFEM. For the other devices it is a separate method.
 - EdgeFEM uses first-order elements, so the phase of a guide eight widths long converges slowly.
-  \\|S11\\| is much less affected.
+  \\|S11\\| is much less affected. Another set of meshes of the same three sizes gave 3.57° from the
+  finest two alone, so part of the phase error is the luck of the mesh.
+- Where the material has steps, the coupled-mode \\|S11\\| moves by about 0.001 with the position of its
+  grid.
 - The device ends at 3.5 widths from the middle. That costs about 0.75° of the phase of the map,
   which the coupled modes show.
 - At 12 GHz the reflections of the bare bump and of the 8 levels are too small to rank devices by, so

@@ -9,7 +9,15 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from metricwave.conventions import FloatArray
-from metricwave.maps import Map, OneToOne, as_points, finite_difference
+from metricwave.maps import Map, OneToOne, as_points
+
+# Fourth-order differences: steps, weights. The one-sided ones serve points on a wall, and next to a
+# kink, where a stencil across it is wrong and the one that stays on the point's side is right.
+STENCILS = (
+    ((-2, -1, 1, 2), (1 / 12, -8 / 12, 8 / 12, -1 / 12)),
+    ((0, 1, 2, 3, 4), (-25 / 12, 4, -3, 4 / 3, -1 / 4)),
+    ((0, -1, -2, -3, -4), (25 / 12, -4, 3, -4 / 3, 1 / 4)),
+)
 
 
 @dataclass(frozen=True, eq=False)
@@ -18,7 +26,8 @@ class MapReport:
 
     ``stretches`` are the singular values of the Jacobian, largest first. ``inverse_residual`` is
     the worst distance between X and inverse(forward(X)), and ``jacobian_error`` the worst
-    difference from finite differences, both relative. ``findings`` say what is wrong in words.
+    difference from finite differences, both relative. ``unchecked`` counts the points at which no
+    stencil fits into the domain. ``findings`` say what is wrong in words.
     """
 
     status: OneToOne
@@ -27,6 +36,7 @@ class MapReport:
     stretches: FloatArray
     inverse_residual: float
     jacobian_error: float
+    unchecked: int
     findings: tuple[str, ...]
 
     @property
@@ -48,7 +58,8 @@ class MapReport:
             "determinant": [float(self.determinant.min()), float(self.determinant.max())],
             "largest_condition": float(self.condition.max()),
             "inverse_residual": self.inverse_residual,
-            "jacobian_error": self.jacobian_error,
+            "jacobian_error": None if np.isnan(self.jacobian_error) else self.jacobian_error,
+            "unchecked": self.unchecked,
             "findings": list(self.findings),
         }
 
@@ -86,18 +97,39 @@ def inspect(mapping: Map, virtual: ArrayLike, *, step: float | None = None) -> M
                 "inverse(forward(X)) is not X: the inverse is wrong, or two points share an image"
             )
 
-    # Leave out points whose stencil leaves the domain, such as those on a wall.
-    offsets = 2 * h * np.concatenate([np.eye(3), -np.eye(3)])
-    whole = np.all(mapping.contains(X[:, None, :] + offsets), axis=1)
-    error_ = 0.0
-    if np.any(whole):
-        numeric = finite_difference(mapping.forward, X[whole], h)
-        size = np.linalg.norm(A[whole], axis=(1, 2))
-        # A kink, such as the outer wall of a shell, may spoil a few stencils.
-        errors = np.linalg.norm(numeric - A[whole], axis=(1, 2)) / size
-        error_ = float(np.quantile(errors, 0.9, method="lower"))
-        if error_ > 1e-5:
-            findings.append("the Jacobian does not match finite differences of the map")
+    errors = _jacobian_errors(mapping, X, A, h)
+    unchecked = int(np.sum(np.isnan(errors)))
+    worst = float(np.nanmax(errors)) if unchecked < errors.size else np.nan
+    if unchecked == errors.size:
+        findings.append("the Jacobian was not checked: no stencil fits into the domain")
+    elif worst > 1e-5:
+        findings.append(
+            "the Jacobian does not match finite differences of the map at "
+            f"{int(np.sum(errors > 1e-5))} of {errors.size} points"
+        )
     if findings and status is OneToOne.PROVEN:
         status = OneToOne.NOT_PROVEN
-    return MapReport(status, reason, determinant, stretches, residual, error_, tuple(findings))
+    if not findings:
+        mapping._settled = True
+    return MapReport(
+        status, reason, determinant, stretches, residual, worst, unchecked, tuple(findings)
+    )
+
+
+def _jacobian_errors(mapping: Map, X: FloatArray, A: FloatArray, h: float) -> FloatArray:
+    """Relative error of A at each point, NaN where a column could not be checked."""
+    worst = np.zeros(len(X))
+    size = np.linalg.norm(A, axis=(1, 2))
+    for j in range(3):
+        best = np.full(len(X), np.nan)
+        for steps, weights in STENCILS:
+            offsets = np.zeros((len(steps), 3))
+            offsets[:, j] = h * np.array(steps)
+            cloud = X[:, None, :] + offsets
+            fits = np.all(mapping.contains(cloud), axis=1)
+            if np.any(fits):
+                column = np.einsum("s,nsi->ni", weights, mapping.forward(cloud[fits])) / h
+                error = np.linalg.norm(column - A[fits, :, j], axis=1) / size[fits]
+                best[fits] = np.fmin(best[fits], error)
+        worst = np.maximum(worst, best)
+    return worst

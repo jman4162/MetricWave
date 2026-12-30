@@ -35,10 +35,19 @@ class Scattering:
         return float(4 / self.k0 * (power[0] + 2 * power[1:].sum()))
 
 
-def pec_scattering(radius: float, k0: float, orders: int = 40) -> Scattering:
-    """Bare conducting cylinder, exact."""
-    m = np.arange(orders)
-    return Scattering(k0, np.asarray(jv(m, k0 * radius) / hankel2(m, k0 * radius)))
+def _orders(x: float) -> int:
+    """Enough azimuthal orders for a cylinder of radius x / k0."""
+    return int(np.ceil(x + 4 * x ** (1 / 3) + 6))
+
+
+def pec_scattering(radius: float, k0: float, orders: int | None = None) -> Scattering:
+    """Bare conducting cylinder, exact. ``orders`` defaults to enough for convergence."""
+    x = k0 * radius
+    m = np.arange(_orders(x) if orders is None else orders)
+    with np.errstate(all="ignore"):
+        coefficients = jv(m, x) / hankel2(m, x)
+    # Hankel functions of high order overflow for a thin wire, where the coefficient is zero.
+    return Scattering(k0, np.where(np.isfinite(coefficients), coefficients, 0.0))
 
 
 def shell_scattering(
@@ -59,7 +68,7 @@ def shell_scattering(
     if not 0 < inner < outer:
         raise ValueError(f"need 0 < inner < outer, got {inner} and {outer}")
     _check_symmetry(medium, inner, outer)
-    count = int(np.ceil(k0 * outer + 4 * (k0 * outer) ** (1 / 3) + 6)) if orders is None else orders
+    count = _orders(k0 * outer) if orders is None else orders
     m = np.arange(count)
 
     def rates(r: float, y: ComplexArray) -> ComplexArray:

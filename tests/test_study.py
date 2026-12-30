@@ -98,6 +98,11 @@ def test_figures(bump_study):
     panels = viz.gap(both, "|S11|")
     assert [ax.get_title(loc="left") for ax in panels] == ["8.5 GHz", "10 GHz", "12 GHz"]
     assert len(panels[0].figure.legends) == 1
+    texts = [t.get_text() for t in panels[1].texts]
+    assert "1.6% absorbed" in texts[-1]
+    assert "absorbed" not in texts[0]
+    with pytest.raises(ValueError, match="width"):
+        viz.gap(both, "width")
     for number in plt.get_fignums():
         plt.figure(number).canvas.draw()
     plt.close("all")

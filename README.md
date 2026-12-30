@@ -13,6 +13,9 @@ pip install metricwave                       # NumPy and SciPy only
 pip install "metricwave[viz,edgefem,materials]"
 ```
 
+EdgeFEM has wheels for macOS and Linux (x86-64) on Python 3.11 to 3.13. Everything else also runs on
+Windows and Python 3.14.
+
 ## A bump that a waveguide mode does not see
 
 A smooth bump fills 30% of the width of a WR-90 guide. A conformal map from the straight guide gives
@@ -41,7 +44,7 @@ print(abs(mesh.solve(device, 10e9).s11) < 0.03)  # True
 ```
 
 Then the materials. Rounding the ideal permittivity (1.0 to 3.58) to eight equal steps, or to the
-nearest of four stock laminates and air, gives in EdgeFEM:
+nearest of four stock laminates and air, gives in EdgeFEM (1.4 mm mesh):
 
 ![Reflection of four devices at three frequencies](https://raw.githubusercontent.com/jman4162/MetricWave/main/docs/figures/gap.png)
 
@@ -83,8 +86,10 @@ except mw.ReductionRefused as refused:
     print(list(refused.problems))  # ['anisotropy']
 ```
 
-`Affine`, `Compose`, `RadialShell`, `Conformal2D` and `WaveguideBump` are built in. A map that folds
-or has a singular point cannot be built, and `inspect` reports a wrong inverse or Jacobian.
+`Affine`, `Compose`, `RadialShell`, `Conformal2D` and `WaveguideBump` are built in. They refuse
+parameters for which they fold or become singular. For a map of your own, `inspect` looks for folds
+and for a wrong inverse or Jacobian at the points you give it. Samples cannot prove that there is no
+fold, so such a map stays `not proven`, and using it without inspection gives a warning.
 
 ## How far to trust it
 
@@ -94,8 +99,8 @@ three meshes and the limits are in [docs/validation.md](https://github.com/jman4
 
 | Check | Result |
 |---|---|
-| Graded device in EdgeFEM, 8.5 to 12 GHz | \|S11\| ≤ 0.0025 |
-| Bare bump, eight levels and stock laminates, EdgeFEM against coupled modes, 8.5 to 12 GHz | within 0.006 in \|S11\| |
+| Graded device in EdgeFEM on the finest mesh (1 mm), 8.5 to 12 GHz | \|S11\| ≤ 0.003 |
+| Bare bump, eight levels and stock laminates, the same mesh against coupled modes | within 0.008 in \|S11\| |
 | Cylindrical shell with full tensors against the Bessel series | 3e-12 |
 | The textbook reduced shell | still scatters 28% of the bare cylinder's width |
 

@@ -22,6 +22,8 @@ def test_dispersion_and_magnetism():
     model = mr.Dispersion(2.2, (mr.Lorentz(0.5, 20e9, 1e9),))
     assert permittivity(model, F) == pytest.approx(complex(model(np.array([F]))[0]))
     assert permittivity(model, F).imag < 0
+    with pytest.warns(UserWarning, match="taken as 1"):
+        assert permittivity((mr.Dispersion(2.0), mr.Dispersion(1.04)), F) == 2.0
     with pytest.raises(ValueError, match="permittivities only"):
         permittivity((mr.Dispersion(2.0), mr.Dispersion(1.5)), F)
 

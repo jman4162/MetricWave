@@ -47,3 +47,23 @@ def test_no_bar_is_missed_in_the_published_page():
     page = (ROOT / "docs" / "validation.md").read_text(encoding="utf-8")
     assert page.count("| yes |") == 10
     assert "**no**" not in page
+
+
+def test_readme_claims_hold_in_the_validation_table():
+    page = (ROOT / "docs" / "validation.md").read_text(encoding="utf-8")
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    rows = re.findall(
+        r"^\| ([a-z0-9 ]+) \| [\d.]+ \| (0\.\d+) \| .* \| (0\.\d+) \| 0\.\d+ \|$",
+        page,
+        re.MULTILINE,
+    )
+    assert len(rows) == 12
+    graded = float(re.search(r"finest mesh \(1 mm\).*≤ ([\d.]+) \|", readme).group(1))
+    others = float(
+        re.search(r"same mesh against coupled modes \| within ([\d.]+)", readme).group(1)
+    )
+    assert max(float(fem) for name, _, fem in rows if name == "graded device") <= graded
+    assert (
+        max(abs(float(m) - float(fem)) for name, m, fem in rows if name != "graded device")
+        <= others
+    )

@@ -25,12 +25,13 @@ Two virtual points must never share a physical point, and det A must stay positi
 determinant at sampled points does not prove the first: w ↦ w² has a positive determinant wherever it
 is not zero, and takes w and −w to the same point. So a map has one of three states:
 
-- `proven`: affine maps, shells whose radius grows steadily, and conformal maps with Re f′ > 0 on the
-  boundary of a rectangle. An analytic function with Re f′ > 0 on a convex domain takes no value twice,
-  and Re f′ is harmonic, so its minimum lies on the boundary. The boundary is sampled, and the
-  smallest value must exceed the largest change between two samples.
-- `not proven`: anything given as functions. It can be used.
-- `folded`: a zero of f′ inside, or det A ≤ 0 at a sample.
+- `proven`: affine maps, shells whose radius grows steadily, the bump below, and conformal maps with a
+  known bound on |f″| for which Re f′ > 0 on the boundary of a rectangle. An analytic function with
+  Re f′ > 0 on a convex domain takes no value twice, and Re f′ is harmonic, so its minimum lies on the
+  boundary. The bound says how far Re f′ can fall between two samples, and rules out a pole inside.
+- `not proven`: anything else. It can be used, with a warning unless `inspect` found nothing wrong.
+- `folded`: f′ turns around zero along the boundary, is zero on it, or det A ≤ 0 at a sample. Such a
+  conformal map cannot be built, and `transform_medium` raises where det A ≤ 0.
 
 ## The bump
 
@@ -49,10 +50,10 @@ The derivative is f′ = 1 − Aκ sech²(κ(w − ja)). The largest value of Re
 
 `WaveguideBump` refuses anything else. The default has Aκ = 0.236 against 0.5.
 
-For a conformal map of the plane and E along the third axis, the plane block of μ′ is the unit matrix
-and ε′ = 1/|f′|². The TE10 mode has this polarization, so the device is an ordinary dielectric. The
-other components of the tensors differ from 1, and TE10 does not see them. For another mode this
-device is not the right one.
+For a conformal map of the plane, the plane blocks of ε′ and μ′ are unit matrices, and along the third
+axis both are 1/|f′|². A field with E along that axis, and no variation along it, sees ε along the axis
+and μ in the plane. So for TE10, and every other TEn0 mode, the device is an ordinary dielectric. A
+mode with H along the axis would need a graded μ instead.
 
 ## Dropping part of a tensor
 
@@ -69,7 +70,11 @@ In virtual coordinates the bumpy guide is straight, and E along y obeys
 
 where ε is what is really there. An ideal device has q = 1. `solve_guide` expands E in the sine modes
 of the straight guide and solves the coupled equations by second-order differences, with the exact
-radiation condition of each mode at the ends. It works for any dielectric filling.
+radiation condition of each mode at the ends. It works for any dielectric filling. The model is made
+long enough for the tails of the bump, which fall as exp(−2κ|Z|), so shallow bumps need long models.
+
+Where the material has steps, |S11| changes by about 0.001 with the position of the grid. Smooth
+devices do better than 0.0001.
 
 ## The shell
 

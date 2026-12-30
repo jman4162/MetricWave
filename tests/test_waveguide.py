@@ -1,4 +1,9 @@
-"""Values fixed in the design before EdgeFEM was run; see docs/validation.md."""
+"""Values of the coupled-mode solver, fixed before EdgeFEM was run; see docs/validation.md.
+
+The 8 levels were fixed at 0.208, 0.142 and 0.030 on one grid. The steps in the material make the
+result depend on the grid by about 0.001; the values here are averages over grids up to 1600 steps
+per width.
+"""
 
 import numpy as np
 import pytest
@@ -29,7 +34,7 @@ def test_bare_bump_converges():
 def test_devices():
     assert reflection(IDEAL).max() < 0.003
     eight = mw.cut(mw.quantize(mw.scalar_profile(BUMP), np.linspace(1, TOP, 8)), 3.5 * A)
-    np.testing.assert_allclose(reflection(eight), [0.208, 0.142, 0.030], atol=0.002)
+    np.testing.assert_allclose(reflection(eight), [0.2070, 0.1428, 0.0316], atol=0.0015)
     stock = mw.cut(mw.quantize(mw.scalar_profile(BUMP), [1, 2.1, 2.54, 3.0, 3.5]), 3.5 * A)
     np.testing.assert_allclose(reflection(stock), [0.391, 0.583, 0.110], atol=0.002)
 
@@ -44,18 +49,18 @@ def test_stock_laminates():
     np.testing.assert_allclose([r.absorbed for r in results], [0.0184, 0.0156, 0.0203], atol=5e-4)
 
 
-def phase_error(profile, frequency, **options):
+def phase_error(profile, frequency, half_length=PORT, **options):
     """Degrees by which S21 departs from the phase of the straight guide the map imitates."""
     beta = np.sqrt(mw.wavenumber(frequency) ** 2 - (np.pi / A) ** 2)
-    s21 = solve_guide(BUMP, profile, frequency, PORT, **options).s21
-    return np.angle(s21 * np.exp(1j * beta * (2 * PORT + BUMP.added_length)), deg=True)
+    s21 = solve_guide(BUMP, profile, frequency, half_length, **options).s21
+    return np.angle(s21 * np.exp(1j * beta * (2 * half_length + BUMP.added_length)), deg=True)
 
 
 @pytest.mark.parametrize("frequency", F)
 def test_the_device_adds_the_length_of_the_map(frequency):
     """Nearly the whole device gives the phase of the map; the cut at 3.5a costs under a degree."""
     whole = mw.cut(mw.scalar_profile(BUMP), 9 * A)
-    assert abs(phase_error(whole, frequency, reach=10)) < 0.05
+    assert abs(phase_error(whole, frequency, 9.5 * A)) < 0.05
     assert 0.6 < phase_error(IDEAL, frequency) < 0.9
 
 
@@ -75,7 +80,7 @@ def test_frequencies_outside_the_single_mode_band_are_refused(frequency):
 def test_profiles_it_cannot_handle_are_refused():
     with pytest.raises(ValueError, match="mu != 1"):
         solve_guide(BUMP, mw.uniform(1, 2), F[0], PORT)
-    with pytest.raises(ValueError, match="air at the ends"):
+    with pytest.raises(ValueError, match="air from the ports"):
         solve_guide(BUMP, mw.uniform(2.2), F[0], PORT)
     with pytest.raises(ValueError, match="reach"):
-        solve_guide(BUMP, mw.uniform(), F[0], 9 * A)
+        solve_guide(BUMP, mw.uniform(), F[0], 9 * A, reach=8)

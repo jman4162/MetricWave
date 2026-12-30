@@ -49,6 +49,11 @@ def check_band(frequency: float, width: float) -> None:
         )
 
 
+def _reach(bump: WaveguideBump, tolerance: float = 2e-4) -> float:
+    """Widths from the middle to where the bumpy guide is straight within ``tolerance``."""
+    return max(float(np.log(bump.tail(0.0) / tolerance)) / (2 * bump.steepness), 0.0)
+
+
 def solve_guide(
     bump: WaveguideBump,
     profile: Profile,
@@ -57,18 +62,24 @@ def solve_guide(
     *,
     modes: int = 8,
     per_width: int = 400,
-    reach: float = 6.0,
+    reach: float | None = None,
 ) -> GuideResult:
     """Reflection and transmission of the guide filled with ``profile``.
 
-    ``profile`` must be air near the ports. ``per_width`` is the number of steps per guide width
-    and ``reach`` the half length of the model in widths; the result is referred to the planes at
-    ``half_length`` whatever ``reach`` is. Every profile must have mu = 1.
+    ``profile`` must be air from the port planes outward and have mu = 1. ``per_width`` is the
+    number of steps per guide width and ``reach`` the half length of the model in widths, by default
+    enough for the tails of the bump. The result is referred to the planes at ``half_length``, as if
+    the guide were straight from there on.
     """
     a = bump.width
     check_band(frequency, a)
-    if half_length > reach * a:
-        raise ValueError("the model must reach beyond the port planes: raise reach")
+    needed = max(half_length / a + bump.height, _reach(bump))
+    if reach is None:
+        reach = needed + 0.01
+    elif reach < needed:
+        raise ValueError(
+            f"the model is too short for this bump: reach must be {needed:.3g} or more"
+        )
     k0 = wavenumber(frequency)
     z = np.linspace(-reach * a, reach * a, round(2 * reach * per_width) + 1)
     h = z[1] - z[0]
@@ -79,8 +90,9 @@ def solve_guide(
     if np.any(np.abs(filled.mu - 1) > 1e-9):
         raise ValueError("this solver handles dielectrics only, and the profile has mu != 1")
     q = filled.eps * np.abs(bump.derivative(X)) ** 2
-    if np.abs(filled.eps[[0, -1]] - 1).max() > 1e-6:
-        raise ValueError("the profile must be air at the ends of the guide; see cut()")
+    beyond = np.abs(filled.points[..., 2]) > half_length
+    if np.abs(filled.eps[beyond] - 1).max(initial=0) > 1e-6:
+        raise ValueError("the profile must be air from the ports outward; see cut()")
 
     n = np.arange(1, modes + 1)
     cutoff = n * np.pi / a

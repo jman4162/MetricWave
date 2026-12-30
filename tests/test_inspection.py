@@ -60,7 +60,9 @@ def test_a_mirror_is_reported_as_folded():
 
 
 def test_a_proven_map_with_a_wrong_derivative_loses_the_status():
-    wrong = mw.Conformal2D(lambda w: w * 1.1, lambda w: np.ones_like(w), z=(-1, 1), x=(-1, 1))
+    wrong = mw.Conformal2D(
+        lambda w: w * 1.1, lambda w: np.ones_like(w), z=(-1, 1), x=(-1, 1), curvature=0
+    )
     assert wrong.one_to_one()[0] is mw.OneToOne.PROVEN
     report = mw.inspect(wrong, CUBE)
     assert report.status is mw.OneToOne.NOT_PROVEN

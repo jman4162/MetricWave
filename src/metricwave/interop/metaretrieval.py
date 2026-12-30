@@ -9,6 +9,7 @@ Needs ``pip install "metricwave[materials]"``, except for plain numbers.
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Collection, Mapping
 from typing import Any
 
@@ -34,7 +35,8 @@ def permittivity(
 ) -> complex:
     """Relative permittivity of a material at a frequency in hertz.
 
-    A palette has permittivities only, so a material with abs(mu - 1) above ``magnetic`` is refused.
+    A palette has permittivities only, so a material with abs(mu - 1) above ``magnetic`` is refused,
+    and a smaller departure gives a warning.
     ``force`` is handed to MetaRetrieval.
     """
     if isinstance(material, (int, float, complex, np.number)):
@@ -54,6 +56,8 @@ def permittivity(
             f"the material has mu = {recorder.mu:.3g} at {frequency:.6g} Hz, and a palette holds "
             "permittivities only"
         )
+    if abs(recorder.mu - 1) > 1e-6:
+        warnings.warn(f"mu = {recorder.mu:.4g} is taken as 1 at {frequency:.6g} Hz", stacklevel=2)
     return complex(recorder.eps)
 
 

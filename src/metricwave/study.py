@@ -153,6 +153,7 @@ def guide_study(
         f"width {a * 1e3:g} mm, bump {bump.bump_height / a:.2g} of the width",
         f"ports at z = {-half_length * 1e3:.4g} and {half_length * 1e3:.4g} mm",
         "permittivity the same at every frequency",
+        "map {}: {}".format(*bump.one_to_one()),
         f"the map adds {bump.added_length * 1e3:.4g} mm of guide to the phase of S21",
     )
     return GapStudy(title, assumptions, tuple(rows))
