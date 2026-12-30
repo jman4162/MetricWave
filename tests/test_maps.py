@@ -79,7 +79,8 @@ def test_bump_geometry_and_permittivity_range():
     ends = bump.forward([[0.5 * A, 0, -8 * A], [0.5 * A, 0, 8 * A]])[:, 2]
     assert 16 * A - (ends[1] - ends[0]) == pytest.approx(bump.added_length, rel=1e-4)
     # no overflow far away
-    np.testing.assert_allclose(bump.derivative([0, 0, 1e4]), 1.0)
+    np.testing.assert_allclose(bump.derivative([[0, 0, 1e4], [0.5 * A, 0, -1e9]]), 1.0)
+    np.testing.assert_allclose(bump.forward([0, 0, 1e4]), [0, 0, 1e4 - 0.3 * A], atol=1e-12)
 
 
 @pytest.mark.parametrize("steepness", [0.3, np.pi / 4, 1.0, np.pi / 3, 1.3])

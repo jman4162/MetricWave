@@ -395,12 +395,16 @@ class WaveguideBump(Conformal2D):
         self.width, self.height, self.steepness = float(width), float(height), float(steepness)
         shift, rate = self.height * self.width, self.steepness / self.width
 
+        def tanh(w: ComplexArray) -> ComplexArray:
+            # At 30 it equals 1 in double precision. Beyond, some C libraries report an overflow.
+            u = rate * (w - 1j * self.width)
+            return np.asarray(np.tanh(np.clip(u.real, -30, 30) + 1j * u.imag))
+
         def f(w: ComplexArray) -> ComplexArray:
-            return w - shift * np.tanh(rate * (w - 1j * self.width))
+            return w - shift * tanh(w)
 
         def df(w: ComplexArray) -> ComplexArray:
-            # sech^2 = 1 - tanh^2 does not overflow far from the bump
-            return 1 - shift * rate * (1 - np.tanh(rate * (w - 1j * self.width)) ** 2)
+            return 1 - shift * rate * (1 - tanh(w) ** 2)
 
         super().__init__(f, df, z=(-np.inf, np.inf), x=(0.0, self.width))
 
